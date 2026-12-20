@@ -1,0 +1,6 @@
+CPU msecs delta process event PID CPUtime IBlks OBlks
+0 12000 0 boottrace /etc/rc.d/kld start 200 0.00 0 0
+1 12200 200 boottrace /etc/rc.d/kld done 200 0.00 0 0
+3 12201 1 boottrace /etc/rc.d/netif start 201 0.00 0 0
+2 12501 300 boottrace /etc/rc.d/netif done 201 0.00 0 0
+2 12511 10 boottrace /etc/rc.d/defaultroute start 202 0.00 0 0

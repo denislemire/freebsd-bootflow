@@ -1,0 +1,145 @@
+--- a/sys/dev/vt/vt_core.c
++++ b/sys/dev/vt/vt_core.c
+@@ -163,7 +163,61 @@
+ static unsigned int vt_unit = 0;
+ static MALLOC_DEFINE(M_VT, "vt", "vt device");
+ struct vt_device *main_vd = &vt_consdev;
++
++/*
++ * Only the normal VT timer touches the display. Never expose framebuffer
++ * addresses or accept user-controlled dimensions, offsets or strides.
++ */
++#define BF_WIDTH 400
++#define BF_HEIGHT 104
++static int vt_bootflow;
++SYSCTL_INT(_kern_vt, OID_AUTO, bootflow, CTLFLAG_RDTUN, &vt_bootflow, 0,
++    "Keep the boot splash until graphics takeover, input or timeout");
++static uint8_t bf_panel[BF_WIDTH * BF_HEIGHT * 4];
++static bool bf_dirty;
++static volatile u_int bf_cancel;
++
++static int
++vt_bootflow_panel(SYSCTL_HANDLER_ARGS)
++{
++	struct vt_device *vd = main_vd;
++	uint8_t *frame;
++	int error;
++
++	if (!vt_bootflow || !vty_enabled(VTY_VT) || rebooting)
++		return (ENXIO);
++	if (req->newptr == NULL || req->newlen != sizeof(bf_panel))
++		return (EINVAL);
++	frame = malloc(sizeof(bf_panel), M_VT, M_WAITOK);
++	error = SYSCTL_IN(req, frame, sizeof(bf_panel));
++	if (error == 0) {
++		VT_LOCK(vd);
++		if ((vd->vd_flags & VDF_SPLASH) == 0)
++			error = ENXIO;
++		else {
++			memcpy(bf_panel, frame, sizeof(bf_panel));
++			bf_dirty = true;
++		}
++		VT_UNLOCK(vd);
++	}
++	free(frame, M_VT);
++	return (error);
++}
++SYSCTL_PROC(_kern_vt, OID_AUTO, bootflow_panel,
++    CTLTYPE_OPAQUE | CTLFLAG_WR | CTLFLAG_MPSAFE,
++    NULL, 0, vt_bootflow_panel, "S,bootflow_panel", "RGBA boot status panel");
++
++static void
++vt_bootflow_end(struct vt_device *vd)
++{
+ 
++	if (vt_bootflow && !rebooting && (vd->vd_flags & VDF_SPLASH)) {
++		vd->vd_flags &= ~VDF_SPLASH;
++		vd->vd_flags |= VDF_INVALID;
++		bf_dirty = false;
++	}
++}
++
+ /* Boot logo. */
+ extern unsigned int vt_logo_width;
+ extern unsigned int vt_logo_height;
+@@ -621,6 +675,7 @@
+ 
+ 	vt_suspend_flush_timer(vd);
+ 
++	vt_bootflow_end(vd);
+ 	vd->vd_curwindow = vw;
+ 	vd->vd_flags |= VDF_INVALID;
+ 	cv_broadcast(&vd->vd_winswitch);
+@@ -1027,6 +1082,8 @@
+ 
+ 	switch (event) {
+ 	case KBDIO_KEYINPUT:
++		if (vt_bootflow && (vd->vd_flags & VDF_SPLASH))
++			atomic_store_rel_int(&bf_cancel, 1);
+ 		break;
+ 	case KBDIO_UNLOADING:
+ 		mtx_lock(&Giant);
+@@ -1502,6 +1559,9 @@
+ 
+ 	vw = vd->vd_curwindow;
+ 	if (vw == NULL)
++		return (0);
++	if (vt_bootflow && (vw->vw_flags & VWF_GRAPHICS) &&
++	    !kdb_active && !KERNEL_PANICKED())
+ 		return (0);
+ 
+ 	if (vw->vw_flags & VWF_BUSY)
+@@ -1631,6 +1691,32 @@
+ 	int changed;
+ 
+ 	vd = arg;
++	if (vt_bootflow && !rebooting && (vd->vd_flags & VDF_SPLASH)) {
++		struct vt_window *vw = vd->vd_curwindow;
++		unsigned int x, y;
++
++		if (time_uptime >= 60 || atomic_load_acq_int(&bf_cancel) ||
++		    (vw->vw_flags & VWF_GRAPHICS) ||
++		    kdb_active || KERNEL_PANICKED()) {
++			vt_bootflow_end(vd);
++		} else {
++			x = vd->vd_width / 2;
++			y = vd->vd_height / 2 + 126;
++			if (bf_dirty && !(vd->vd_flags & (VDF_SUSPENDED |
++			    VDF_TEXTMODE)) && !(vw->vw_flags & VWF_BUSY) &&
++			    vd->vd_driver->vd_bitblt_argb != NULL &&
++			    x >= BF_WIDTH / 2 &&
++			    x + BF_WIDTH / 2 <=
++			    vw->vw_draw_area.tr_end.tp_col &&
++			    y + BF_HEIGHT <= vw->vw_draw_area.tr_end.tp_row) {
++				vd->vd_driver->vd_bitblt_argb(vd, vw, bf_panel,
++				    BF_WIDTH, BF_HEIGHT, x - BF_WIDTH / 2, y);
++				bf_dirty = false;
++			}
++			vt_schedule_flush(vd, 100);
++			return;
++		}
++	}
+ 	/* Update screen if required. */
+ 	changed = vt_flush(vd);
+ 
+@@ -2146,7 +2232,8 @@
+ 	struct vt_device *vd = vw->vw_device;
+ 
+ 	VT_LOCK(vd);
+-	vd->vd_flags &= ~VDF_SPLASH;
++	if (!vt_bootflow || rebooting)
++		vd->vd_flags &= ~VDF_SPLASH;
+ 	if (opened)
+ 		vw->vw_flags |= VWF_OPENED;
+ 	else {
+@@ -2960,7 +3047,10 @@
+ 			break;
+ 		}
+ 		case KD_GRAPHICS:
++			VT_LOCK(vd);
++			vt_bootflow_end(vd);
+ 			vw->vw_flags |= VWF_GRAPHICS;
++			VT_UNLOCK(vd);
+ 			break;
+ 		}
+ 		return (0);

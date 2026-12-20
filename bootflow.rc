@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# PROVIDE: bootflow
+# REQUIRE: mountcritlocal
+# BEFORE: kld
+# KEYWORD: nojail
+
+case "$1" in
+start|faststart|quietstart)
+    if [ "$(sysctl -qn kern.vt.bootflow)" = 1 ] &&
+        [ "$(sysctl -qn kern.boottrace.enabled)" = 1 ]; then
+        /sbin/bootflow start || :
+    fi
+    ;;
+esac
