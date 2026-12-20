@@ -1,6 +1,10 @@
 # FreeBSD Bootflow
 
-A native boot splash with live startup phases, current rc script, completed script count and local IP status. This is a prototype for FreeBSD 16-CURRENT on the HP OmniBook. The [preview](preview.mp4) replays the installed rc order at synthetic speed with simulated address acquisition. The actual screen uses the installed FreeBSD orb, centered at native resolution.
+Bootflow keeps the FreeBSD splash on screen as the system starts. The panel shows the startup phase, current rc script, number of completed scripts and local IP status.
+
+[![FreeBSD booting under bhyve, from UEFI through the live Bootflow status panel to a console login](bootflow-vm.gif)](bootflow-vm.mp4)
+
+[Watch the full 36-second boot](bootflow-vm.mp4). The GIF runs at 4× speed. This FreeBSD 16-CURRENT bhyve guest had no network adapter or display manager. A keypress dismissed the splash to reveal the login prompt. The [desktop replay](preview.mp4) uses the OmniBook’s rc order with simulated address acquisition.
 
 ## Design
 
